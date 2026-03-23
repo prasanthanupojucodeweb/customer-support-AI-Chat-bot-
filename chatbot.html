@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Simple Chatbot</title>
+    <style>
+      :root {
+        --bg: #f4f6fb;
+        --container: #ffffff;
+        --text: #1f2937;
+        --muted: #6b7280;
+        --border: #e5e7eb;
+        --user: #dbeafe; /* light blue */
+        --bot: #f3f4f6; /* light gray */
+        --primary: #2563eb; /* blue */
+        --primary-hover: #1d4ed8;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+
+      .chat-container {
+        width: 100%;
+        max-width: 720px;
+        height: 78vh;
+        background: var(--container);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.06);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .chat-messages {
+        padding: 16px;
+        overflow-y: auto;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .message-row {
+        display: flex;
+      }
+
+      .message-row.user {
+        justify-content: flex-end;
+      }
+
+      .message-row.bot {
+        justify-content: flex-start;
+      }
+
+      .bubble {
+        max-width: 80%;
+        padding: 10px 12px;
+        border-radius: 14px;
+        white-space: pre-wrap;
+        line-height: 1.35;
+        font-size: 14px;
+      }
+
+      .bubble.user {
+        background: var(--user);
+        color: #0f172a;
+      }
+
+      .bubble.bot {
+        background: var(--bot);
+        color: #111827;
+      }
+
+      .chat-footer {
+        border-top: 1px solid var(--border);
+        padding: 12px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+
+      .chat-form {
+        display: flex;
+        gap: 10px;
+        width: 100%;
+        align-items: center;
+      }
+
+      .chat-input {
+        flex: 1;
+        padding: 12px 12px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        font-size: 14px;
+        outline: none;
+      }
+
+      .chat-input:focus {
+        border-color: rgba(37, 99, 235, 0.5);
+        box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
+      }
+
+      .send-button {
+        padding: 12px 16px;
+        border: none;
+        border-radius: 10px;
+        background: var(--primary);
+        color: white;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 120ms ease-in-out, transform 120ms ease-in-out;
+      }
+
+      .send-button:hover {
+        background: var(--primary-hover);
+      }
+
+      .send-button:active {
+        transform: translateY(1px);
+      }
+
+      .send-button:disabled {
+        background: #93c5fd;
+        cursor: not-allowed;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="chat-container">
+      <div id="chatMessages" class="chat-messages" aria-live="polite"></div>
+
+      <div class="chat-footer">
+        <form id="chatForm" class="chat-form">
+          <input
+            id="chatInput"
+            class="chat-input"
+            type="text"
+            placeholder="Type your message..."
+            autocomplete="off"
+          />
+          <button id="sendButton" class="send-button" type="submit">
+            Send
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <script>
+      const WEBHOOK_URL = "http://localhost:5678/webhook/chatbot";
+
+      const chatMessagesEl = document.getElementById("chatMessages");
+      const chatFormEl = document.getElementById("chatForm");
+      const chatInputEl = document.getElementById("chatInput");
+      const sendButtonEl = document.getElementById("sendButton");
+
+      function addMessage({ role, text }) {
+        const row = document.createElement("div");
+        row.className = "message-row " + (role === "user" ? "user" : "bot");
+
+        const bubble = document.createElement("div");
+        bubble.className = "bubble " + (role === "user" ? "user" : "bot");
+        bubble.textContent = text; // Use textContent to avoid HTML injection.
+
+        row.appendChild(bubble);
+        chatMessagesEl.appendChild(row);
+
+        // Auto-scroll to latest message.
+        chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+        return bubble;
+      }
+
+      async function sendMessage(messageText) {
+        console.log("Sending message:", messageText);
+
+        sendButtonEl.disabled = true;
+
+        // Give the user instant feedback while we wait.
+        const botBubble = addMessage({ role: "bot", text: "Thinking..." });
+
+        // Timeout prevents a hung webhook from blocking future messages.
+        const controller = new AbortController();
+        const timeoutMs = 30000;
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+        try {
+          const response = await fetch(WEBHOOK_URL, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ message: messageText }),
+            signal: controller.signal,
+          });
+
+          console.log("Webhook status:", response.status);
+
+          const rawText = await response.text();
+          console.log("Webhook raw response:", rawText);
+
+          let data = null;
+          try {
+            data = rawText ? JSON.parse(rawText) : null;
+          } catch (parseErr) {
+            console.error("Webhook JSON parse error:", parseErr);
+          }
+
+          // Required log
+          console.log("Received reply:", data);
+
+          // Display only data.reply; fallback only if reply is missing.
+          const hasReplyField =
+            data && Object.prototype.hasOwnProperty.call(data, "reply");
+          const replyValue = hasReplyField ? data.reply : null;
+
+          botBubble.textContent =
+            replyValue === undefined || replyValue === null
+              ? "Server error, please try again later"
+              : String(replyValue);
+        } catch (err) {
+          console.error("Chat webhook error:", err);
+          botBubble.textContent = "Server error, please try again later";
+        } finally {
+          clearTimeout(timeoutId);
+          sendButtonEl.disabled = false;
+        }
+      }
+
+      chatFormEl.addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        const messageText = chatInputEl.value.trim();
+        if (!messageText) return;
+
+        // Show the user message instantly.
+        addMessage({ role: "user", text: messageText });
+
+        // Clear input immediately (as requested).
+        chatInputEl.value = "";
+        // Keep the input ready so Enter works continuously.
+        chatInputEl.focus();
+
+        await sendMessage(messageText);
+      });
+
+      // Optional: start with a friendly prompt.
+      addMessage({
+        role: "bot",
+        text: "Hello! Ask me anything.",
+      });
+    </script>
+  </body>
+</html>
+
